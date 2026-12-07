@@ -5,25 +5,41 @@
 #   scripts/release_android.sh               build and publish
 #   scripts/release_android.sh --build-only  build, do not publish
 #
-# The release tag is "build-<versionCode>". The versionCode defaults to the UTC
-# date and hour (YYMMDDHH) so it always increases; set BUILD_NUMBER to override.
+# Why the build runs in a separate directory:
+#   Flutter writes the absolute path of the project into every release binary.
+#   Building inside a home directory would publish the local user name, so the
+#   committed source is checked out as a git worktree at a neutral path
+#   (BUILD_DIR, default /Users/Shared/cashew-build) and built there. The APK is
+#   scanned afterwards and the script stops if it still contains the user name.
 #
-# Requires: fvm and gh on PATH, and budget/android/key.properties pointing at
-# the release keystore (both are gitignored and must never be committed).
+# Versioning:
+#   The release tag is "build-<versionCode>". The versionCode defaults to the
+#   UTC date and hour (YYMMDDHH) so it always increases; set BUILD_NUMBER to
+#   override. The app offers an update when this number is higher than its own.
+#
+# Requires: fvm and gh on PATH, and budget/android/key.properties plus the
+# keystore it names (both gitignored; never commit them). They stay where they
+# are: the build directory only gets symlinks to them.
 set -euo pipefail
 
 PUBLISH=1
 [ "${1:-}" = "--build-only" ] && PUBLISH=0
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT/budget"
-
-[ -f android/key.properties ] || { echo "Missing budget/android/key.properties (release signing)"; exit 1; }
-
+BUILD_DIR="${BUILD_DIR:-/Users/Shared/cashew-build}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%y%m%d%H)}"
-VERSION="$(sed -n -E 's/^version: *([^+ ]+).*/\1/p' pubspec.yaml)"
 TAG="build-$BUILD_NUMBER"
-APK_NAME="cashew-$VERSION-$BUILD_NUMBER-arm64-v8a.apk"
+
+cd "$ROOT"
+KEY_PROPERTIES="$ROOT/budget/android/key.properties"
+[ -f "$KEY_PROPERTIES" ] || { echo "Missing budget/android/key.properties (release signing)"; exit 1; }
+STORE_FILE="$(sed -n -E 's/^storeFile=(.*)$/\1/p' "$KEY_PROPERTIES")"
+KEYSTORE="$ROOT/budget/android/app/$STORE_FILE"
+[ -f "$KEYSTORE" ] || { echo "Missing keystore budget/android/app/$STORE_FILE"; exit 1; }
+
+# Only committed source is built, so the release always matches a commit.
+[ -z "$(git status --porcelain)" ] || { echo "Working tree has uncommitted changes; commit first"; exit 1; }
+COMMIT="$(git rev-parse HEAD)"
 
 if [ "$PUBLISH" = 1 ]; then
   # Publish to the fork (origin), never to the upstream project.
@@ -31,24 +47,49 @@ if [ "$PUBLISH" = 1 ]; then
   case "$REPO" in
     jameskokoska/*) echo "origin points at upstream ($REPO); refusing to publish"; exit 1 ;;
   esac
-  [ -z "$(git status --porcelain)" ] || { echo "Working tree has uncommitted changes; commit first"; exit 1; }
-  [ -n "$(git branch -r --contains HEAD)" ] || { echo "HEAD is not pushed; push first"; exit 1; }
+  [ -n "$(git branch -r --contains "$COMMIT")" ] || { echo "HEAD is not pushed; push first"; exit 1; }
   if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     echo "Release $TAG already exists; set BUILD_NUMBER to a higher number"; exit 1
   fi
 fi
 
+# Check the commit out at the neutral path.
+if [ -e "$BUILD_DIR/.git" ]; then
+  git -C "$BUILD_DIR" checkout --quiet --detach "$COMMIT"
+else
+  mkdir -p "$(dirname "$BUILD_DIR")"
+  git worktree add --quiet --detach "$BUILD_DIR" "$COMMIT"
+  chmod 700 "$BUILD_DIR"
+fi
+ln -sf "$KEY_PROPERTIES" "$BUILD_DIR/budget/android/key.properties"
+ln -sf "$KEYSTORE" "$BUILD_DIR/budget/android/app/$STORE_FILE"
+
+cd "$BUILD_DIR/budget"
+VERSION="$(sed -n -E 's/^version: *([^+ ]+).*/\1/p' pubspec.yaml)"
+APK_NAME="cashew-$VERSION-$BUILD_NUMBER-arm64-v8a.apk"
+
 fvm flutter build apk --release --target-platform android-arm64 --build-number "$BUILD_NUMBER"
 
 mkdir -p build/release
-cp build/app/outputs/flutter-apk/app-release.apk "build/release/$APK_NAME"
-echo "Built budget/build/release/$APK_NAME"
+APK="$BUILD_DIR/budget/build/release/$APK_NAME"
+cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+
+# Nothing from the local account may end up in a published binary.
+SCAN_DIR="$(mktemp -d "$BUILD_DIR/budget/build/scan.XXXXXX")"
+unzip -q -o "$APK" -d "$SCAN_DIR"
+LEAKS="$(grep -r -a -l -e "/Users/$(id -un)/" -e "/home/$(id -un)/" "$SCAN_DIR" || true)"
+rm -rf "$SCAN_DIR"
+if [ -n "$LEAKS" ]; then
+  echo "The APK contains the local user's home path; not publishing:"; echo "$LEAKS" | sed "s#$SCAN_DIR/#  #"
+  exit 1
+fi
+echo "Built $APK"
 
 if [ "$PUBLISH" = 1 ]; then
-  gh release create "$TAG" "build/release/$APK_NAME" \
+  gh release create "$TAG" "$APK" \
     --repo "$REPO" \
-    --target "$(git rev-parse HEAD)" \
+    --target "$COMMIT" \
     --title "Cashew $VERSION (build $BUILD_NUMBER)" \
-    --notes "${RELEASE_NOTES:-Android arm64 build $BUILD_NUMBER.}"
+    --notes "${RELEASE_NOTES:-Unofficial personal build of this fork (Android arm64, build $BUILD_NUMBER). Not the official Cashew release.}"
   echo "Published $TAG to $REPO"
 fi
