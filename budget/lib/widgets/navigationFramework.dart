@@ -28,6 +28,7 @@ import 'package:budget/pages/transactionsListPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';
 import 'package:budget/pages/walletDetailsPage.dart';
 import 'package:budget/pages/creditDebtTransactionsPage.dart';
+import 'package:budget/struct/s3Backup.dart';
 import 'package:budget/struct/currencyFunctions.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/struct/defaultPreferences.dart';
@@ -431,6 +432,12 @@ class PageNavigationFrameworkState extends State<PageNavigationFramework> {
       initializeLocalizedMonthNames();
       initializeStoreAndPurchases(
           context: context, popRouteWithPurchase: false);
+
+      // Fork: back up to the user's S3 bucket when the last backup is old.
+      // Started before the cloud functions below and not awaited: those make
+      // requests without a timeout and may never finish on a bad connection.
+      await loadS3Config();
+      runS3BackupIfDue(appStarted: true);
 
       if (entireAppLoaded == false) {
         await runAllCloudFunctions(context);

@@ -1,5 +1,7 @@
 import 'package:budget/colors.dart';
 import 'package:budget/database/tables.dart' hide AppSettings;
+import 'package:budget/pages/s3BackupPage.dart';
+import 'package:budget/struct/s3Backup.dart';
 import 'package:budget/pages/aboutPage.dart';
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/billSplitter.dart';
@@ -617,6 +619,8 @@ class SettingsPageContent extends StatelessWidget {
         ExportDB(),
 
         ImportDB(),
+
+        if (s3BackupSupported) S3BackupSettingsEntry(),
 
         GoogleAccountLoginButton(
           isOutlinedButton: false,
