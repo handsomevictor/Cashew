@@ -9,6 +9,7 @@ import 'package:budget/pages/onBoardingPage.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/struct/languageMap.dart';
 import 'package:budget/struct/settings.dart';
+import 'package:budget/widgets/appUpdate.dart';
 import 'package:budget/widgets/button.dart';
 import 'package:budget/widgets/framework/popupFramework.dart';
 import 'package:budget/widgets/moreIcons.dart';
@@ -89,6 +90,7 @@ class AboutPageState extends State<AboutPage> {
                 maxLines: 5,
               ),
             ),
+            CheckForUpdateButton(),
           ],
         )
       ],
