@@ -20,7 +20,12 @@
 # Requires: fvm and gh on PATH, and budget/android/key.properties plus the
 # keystore it names (both gitignored; never commit them). They stay where they
 # are: the build directory only gets symlinks to them.
+#
+# If the Flutter toolchain runs with a redirected HOME, export REAL_HOME with
+# the real home directory so gh can still find its login.
 set -euo pipefail
+
+gh_cli() { HOME="${REAL_HOME:-$HOME}" gh "$@"; }
 
 PUBLISH=1
 [ "${1:-}" = "--build-only" ] && PUBLISH=0
@@ -48,7 +53,7 @@ if [ "$PUBLISH" = 1 ]; then
     jameskokoska/*) echo "origin points at upstream ($REPO); refusing to publish"; exit 1 ;;
   esac
   [ -n "$(git branch -r --contains "$COMMIT")" ] || { echo "HEAD is not pushed; push first"; exit 1; }
-  if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+  if gh_cli release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     echo "Release $TAG already exists; set BUILD_NUMBER to a higher number"; exit 1
   fi
 fi
@@ -86,7 +91,7 @@ fi
 echo "Built $APK"
 
 if [ "$PUBLISH" = 1 ]; then
-  gh release create "$TAG" "$APK" \
+  gh_cli release create "$TAG" "$APK" \
     --repo "$REPO" \
     --target "$COMMIT" \
     --title "Cashew $VERSION (build $BUILD_NUMBER)" \
